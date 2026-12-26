@@ -1,1 +1,1 @@
-requests
+cocorum>=3.4.0
