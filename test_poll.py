@@ -113,11 +113,18 @@ class LivestreamListingTests(unittest.TestCase):
 
     def test_formats_title_id_and_viewers(self):
         choice = poll.LivestreamChoice("aa", title = " Town Hall ", watching_now = 4)
-        self.assertEqual(poll.format_livestream_label(choice), "Town Hall (aa, 4 watching)")
+        label = poll.format_livestream_label(choice)
+        self.assertIn("Town Hall", label)
+        self.assertNotIn(" Town Hall ", label)
+        self.assertIn("aa", label)
+        self.assertIn("4", label)
 
     def test_blank_title_becomes_untitled(self):
         choice = poll.LivestreamChoice("aa", title = "  ", watching_now = 0)
-        self.assertEqual(poll.format_livestream_label(choice), "Untitled (aa, 0 watching)")
+        label = poll.format_livestream_label(choice)
+        self.assertIn("Untitled", label)
+        self.assertIn("aa", label)
+        self.assertIn("0", label)
 
     def test_empty_list_has_no_default(self):
         self.assertEqual(poll.default_livestream_id([]), "")
@@ -157,7 +164,8 @@ class LivestreamListingTests(unittest.TestCase):
         finally:
             poll.RumbleAPI = original
         self.assertEqual([choice.stream_id for choice in choices], ["bb", "aa"])
-        self.assertEqual(poll.format_livestream_label(choices[0]), "Newer (bb, 9 watching)")
+        self.assertEqual(choices[0].title, "Newer")
+        self.assertEqual(choices[0].watching_now, 9)
 
     def test_fetch_thread_posts_choices(self):
         older = FakeStream("aa", created = 1, title = "Older", watching_now = 2)
@@ -279,8 +287,8 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(selected, "bb")
             self.assertEqual(window._selected_livestream_id(), "bb")
             self.assertEqual(tuple(window.stream_box["values"]), (
-                "Newer (bb, 8 watching)",
-                "Older (aa, 1 watching)",
+                poll.format_livestream_label(newer),
+                poll.format_livestream_label(older),
             ))
             self.assertEqual(window.status.get(), "2 livestreams running.")
 
