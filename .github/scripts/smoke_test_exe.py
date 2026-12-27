@@ -20,9 +20,10 @@ import sys
 import tempfile
 import time
 
-IS_WINDOWS = os.name == "nt"
+IS_WINDOWS = sys.platform == "win32"
 START_TIMEOUT_S = 60
 SETTLE_S = 3
+UNLOCK_TIMEOUT_S = 30
 
 
 def read_text(path: str) -> str:
@@ -32,14 +33,45 @@ def read_text(path: str) -> str:
 
 def stop(proc: subprocess.Popen) -> None:
     """Kill the program and its children: onefile programs start a child."""
-    if proc.poll() is not None:
-        return
     if IS_WINDOWS:
+        # Kill the whole tree, even if the parent already exited: the child
+        # keeps the .exe file locked on Windows while it runs.
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-    else:
+    elif proc.poll() is None:
         subprocess.run(["pkill", "-9", "-P", str(proc.pid)], capture_output=True)
         proc.kill()
     proc.wait()
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+
+
+def wait_until_unlocked(path: str) -> None:
+    """On Windows, wait until no process has the file open any more."""
+    if not IS_WINDOWS:
+        return
+    deadline = time.time() + UNLOCK_TIMEOUT_S
+    while True:
+        try:
+            with open(path, "r+b"):
+                return
+        except PermissionError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
+def remove_work_dir(work: str) -> None:
+    """Delete the temporary directory, retrying while Windows still locks a file in it."""
+    deadline = time.time() + UNLOCK_TIMEOUT_S
+    while True:
+        try:
+            shutil.rmtree(work)
+            return
+        except PermissionError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.2)
 
 
 def fail_if_exited(proc: subprocess.Popen, when: str) -> None:
@@ -84,8 +116,9 @@ def main(exe: str) -> None:
     assert os.path.exists(repo_template), "Run this test from the repository root"
     wanted = read_text(repo_template)
 
-    with tempfile.TemporaryDirectory() as work:
-        local_exe = os.path.join(work, os.path.basename(exe))
+    work = tempfile.mkdtemp()
+    local_exe = os.path.join(work, os.path.basename(exe))
+    try:
         shutil.copy2(exe, local_exe)
         if not IS_WINDOWS:
             os.chmod(local_exe, 0o755)
@@ -120,6 +153,9 @@ def main(exe: str) -> None:
             print("The program is still running after first-launch setup.")
         finally:
             stop(proc)
+            wait_until_unlocked(local_exe)
+    finally:
+        remove_work_dir(work)
 
     print("All smoke tests passed.")
 
