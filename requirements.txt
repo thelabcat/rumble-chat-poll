@@ -1,1 +1,2 @@
 cocorum>=3.4.0
+certifi

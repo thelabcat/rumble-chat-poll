@@ -30,9 +30,31 @@ import os
 import sys
 
 import PyInstaller.__main__
+from PyInstaller.archive.readers import CArchiveReader
 
 REPO = os.getcwd()
 SEP = os.pathsep  # PyInstaller wants SRC<SEP>DEST, and the separator is ; on Windows
+
+
+def verify_ssl_bundle(exe_path: str) -> None:
+    """Verify the built onefile executable contains certifi's CA bundle and OpenSSL."""
+    if not os.path.exists(exe_path):
+        sys.exit("Built executable not found at " + exe_path)
+    entries = {name.replace("\\", "/") for name in CArchiveReader(exe_path).toc}
+    basenames = {name.rsplit("/", 1)[-1].lower() for name in entries}
+    missing = []
+    if "certifi/cacert.pem" not in entries:
+        missing.append("certifi/cacert.pem")
+    if not any(b.startswith("libssl") for b in basenames):
+        missing.append("libssl shared library")
+    if not any(b.startswith("libcrypto") for b in basenames):
+        missing.append("libcrypto shared library")
+    if missing:
+        sys.exit(
+            "Built executable is missing required SSL assets: "
+            + ", ".join(missing)
+        )
+    print("Verified bundled SSL assets in", exe_path)
 
 
 def main(name: str) -> None:
@@ -43,6 +65,7 @@ def main(name: str) -> None:
     if not os.path.exists(script):
         sys.exit("Missing program script " + script)
 
+    distpath = os.path.join(REPO, "dist-exe")
     args = [
         "--noconfirm",
         "--clean",
@@ -51,13 +74,17 @@ def main(name: str) -> None:
         "--name", name,
         "--add-data", template + SEP + ".",
         "--collect-submodules", "cocorum",
-        "--distpath", os.path.join(REPO, "dist-exe"),
+        "--collect-data", "certifi",
+        "--distpath", distpath,
         "--workpath", os.path.join(REPO, "build-exe"),
         "--specpath", os.path.join(REPO, "build-exe"),
         script,
     ]
     print("PyInstaller args:", args)
     PyInstaller.__main__.run(args)
+
+    exe_name = name + ".exe" if sys.platform == "win32" and not name.endswith(".exe") else name
+    verify_ssl_bundle(os.path.join(distpath, exe_name))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ S.D.G."""
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -28,6 +29,7 @@ import time
 import tomllib
 from pathlib import Path
 
+import certifi
 import tkinter as tk
 from cocorum import RumbleAPI, chatapi
 from tkinter import messagebox, simpledialog, ttk
@@ -69,6 +71,23 @@ def resolve_config_path(name: str) -> Path:
     return config_dir() / path
 
 
+def configure_frozen_ssl() -> None:
+    """Point OpenSSL at the bundled certifi CA bundle in frozen builds.
+
+    Linux binaries built on Ubuntu bake /usr/lib/ssl into OpenSSL, which does
+    not exist on distros like Arch/Artix or Fedora. Setting SSL_CERT_FILE lets
+    bare urllib3.PoolManager() clients (used by Cocorum's ChatAPI) verify TLS
+    certificates on any distro.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    if os.environ.get("SSL_CERT_FILE"):
+        return
+    cafile = certifi.where()
+    if Path(cafile).is_file():
+        os.environ["SSL_CERT_FILE"] = cafile
+
+
 def load_config() -> dict:
     """Load config.toml, copying the template on first run."""
     config_path = config_dir() / "config.toml"
@@ -79,6 +98,7 @@ def load_config() -> dict:
         return tomllib.load(f)
 
 
+configure_frozen_ssl()
 CONFIG = load_config()
 
 

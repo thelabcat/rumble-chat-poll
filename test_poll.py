@@ -20,14 +20,19 @@ S.D.G."""
 from __future__ import annotations
 
 import importlib.util
+import os
 import queue
+import ssl
+import sys
 import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
+import certifi
 import tkinter as tk
 from cocorum import static
 from cocorum.chatapi import ChatAPI
@@ -190,6 +195,29 @@ class OptionValidationTests(unittest.TestCase):
         self.assertEqual(poll.option_problem(["A", ""])[0], "Blank option")
         self.assertEqual(poll.option_problem(["A", "A"])[0], "Duplicate options")
         self.assertIsNone(poll.option_problem(["A", "B"]))
+
+
+class FrozenSSLTests(unittest.TestCase):
+    def test_skips_when_not_frozen(self):
+        with mock.patch.dict(os.environ, {}, clear = True):
+            with mock.patch.object(sys, "frozen", False, create = True):
+                poll.configure_frozen_ssl()
+            self.assertNotIn("SSL_CERT_FILE", os.environ)
+
+    def test_sets_certifi_ca_bundle_when_frozen(self):
+        env = {"SSL_CERT_DIR": "/nonexistent/usr/lib/ssl/certs"}
+        with mock.patch.dict(os.environ, env, clear = True):
+            with mock.patch.object(sys, "frozen", True, create = True):
+                poll.configure_frozen_ssl()
+            self.assertEqual(os.environ.get("SSL_CERT_FILE"), certifi.where())
+            ctx = ssl.create_default_context()
+            self.assertGreater(ctx.cert_store_stats()["x509_ca"], 0)
+
+    def test_preserves_existing_ssl_cert_file(self):
+        with mock.patch.dict(os.environ, {"SSL_CERT_FILE": "/custom/ca.pem"}, clear = True):
+            with mock.patch.object(sys, "frozen", True, create = True):
+                poll.configure_frozen_ssl()
+            self.assertEqual(os.environ.get("SSL_CERT_FILE"), "/custom/ca.pem")
 
 
 class ChatCloseTests(unittest.TestCase):
