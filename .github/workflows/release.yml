@@ -1,0 +1,218 @@
+# Release Rumble Chat Poll: check everything, then attach the executables, or
+# put nothing up.
+#
+# How to use it:
+#   1. Merge into master and push master.
+#   2. Publish a GitHub release with a tag such as v0.2.0.
+#   3. This workflow builds the Windows EXE and the Linux x86_64 executable
+#      and attaches them to the release.
+#
+# Each executable is attached under two names: rumble-chat-poll-win-x86_64.exe
+# and rumble-chat-poll-linux-x86_64 never change, so
+# https://github.com/thelabcat/rumble-chat-poll/releases/latest/download/rumble-chat-poll-win-x86_64.exe
+# (or .../rumble-chat-poll-linux-x86_64) is always the newest one, and
+# rumble-chat-poll-<tag>-win-x86_64.exe is the same file for the record.
+# "latest" skips pre-releases and drafts.
+#
+# Failsafes:
+#   - Nothing public happens until every check in the "check" job passes.
+#   - If anything fails, the "rollback" job takes back down whatever this run
+#     put up, and turns the release back into a draft with its tag removed,
+#     so you can fix the problem and publish the draft again.
+#
+# Dry run: pull requests, and "Run workflow" on the Actions tab, only run the
+# "check" and "exe" jobs (so the executable builds and their tests are tried out
+# before a release). They never publish anything.
+
+name: Release
+
+on:
+  release:
+    types: [published]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional: a release tag used to name versioned executable copies, e.g. v0.2.0"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# Never run two releases of the same tag at once.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"  # The oldest Python this program supports
+  EXE_PYTHON_VERSION: "3.13"  # Python used to build the executables
+  EXE_NAME: rumble-chat-poll  # How the executable files are named
+  EXE_STABLE: rumble-chat-poll-win-x86_64.exe rumble-chat-poll-linux-x86_64  # Names that never change
+
+jobs:
+  check:
+    name: Check (tests, release commit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # Full history, so we can check the tag is on master
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Tk
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk tk xvfb
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: xvfb-run -a python -m unittest test_poll.py -v
+
+      - name: Check that a release commit is on master
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ "$EVENT" = "release" ]; then
+            git fetch origin master
+            if git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+              echo "Tag $TAG is on master."
+            else
+              echo "::error::Tag $TAG points at a commit that is not on master. Merge to master and push it first."
+              exit 1
+            fi
+          fi
+
+
+  exe:
+    name: Build and test ${{ matrix.stable }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            stable: rumble-chat-poll-win-x86_64.exe
+          # The oldest Ubuntu GitHub offers: a program only runs on systems
+          # with the same C library as the one it was built on, or newer.
+          - os: ubuntu-22.04
+            stable: rumble-chat-poll-linux-x86_64
+    defaults:
+      run:
+        shell: bash
+    env:
+      STABLE: ${{ matrix.stable }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.EXE_PYTHON_VERSION }}
+
+      # Tk for the window, and a fake screen for the GUI smoke test
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libtk8.6 xvfb
+
+      - name: Install the app and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build the program
+        run: python .github/scripts/build_exe.py "${STABLE%.exe}"
+
+      - name: Test the program
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python .github/scripts/smoke_test_exe.py "dist-exe/$STABLE"
+          else
+            python .github/scripts/smoke_test_exe.py "dist-exe/$STABLE"
+          fi
+
+      - name: Name the files
+        run: |
+          mkdir exe-out
+          cp "dist-exe/$STABLE" "exe-out/$STABLE"
+          if [ -n "$TAG" ]; then
+            cp "dist-exe/$STABLE" "exe-out/${EXE_NAME}-${TAG}-${STABLE#"${EXE_NAME}"-}"
+          fi
+          ls -l exe-out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe-${{ matrix.stable }}
+          path: exe-out/
+          if-no-files-found: error
+
+
+  attach:
+    name: Attach executables to the release
+    needs: [check, exe]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: exe-*
+          path: exe-out
+          merge-multiple: true
+
+      - name: Upload executables to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" exe-out/* --clobber
+
+  rollback:
+    name: Roll back after a failure
+    needs: [check, exe, attach]
+    if: github.event_name == 'release' && (failure() || cancelled())
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name }}
+      RELEASE_ID: ${{ github.event.release.id }}
+    steps:
+      - name: Remove executables from the release
+        run: |
+          # shellcheck disable=SC2016  # $stable is a jq variable, not a shell one
+          gh api "repos/$REPO/releases/$RELEASE_ID/assets" --jq '(env.EXE_STABLE | split(" ")) as $stable | .[] | select(.name as $n | ($n | startswith(env.EXE_NAME + "-" + env.TAG)) or ($stable | index($n) != null)) | "\(.id) \(.name)"' |
+          while read -r ID NAME; do
+            gh api -X DELETE "repos/$REPO/releases/assets/$ID"
+            echo "Removed $NAME from the release."
+          done
+
+      - name: Turn the release back into a draft
+        run: |
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=true --jq '"Release \(.name) is a draft again."'
+
+      - name: Remove the tag
+        run: |
+          # Only delete the tag if it still points at the commit this run released.
+          TAG_SHA=$(gh api "repos/$REPO/commits/$TAG" --jq .sha || true)
+          if [ "$TAG_SHA" = "$GITHUB_SHA" ]; then
+            gh api -X DELETE "repos/$REPO/git/refs/tags/$TAG"
+            echo "Removed tag $TAG. Publishing the draft again will recreate it."
+          else
+            echo "::warning::Tag $TAG points at '$TAG_SHA', not $GITHUB_SHA. Left it alone."
+          fi

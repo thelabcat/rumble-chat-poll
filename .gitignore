@@ -1,7 +1,10 @@
 api_url.txt
 config.toml
 build/
+build-exe/
 dist/
-rumble_chat_poll.spec
+dist-exe/
+exe-out/
+*.spec
 __pycache__/
 *.pyc
