@@ -744,6 +744,7 @@ class PollWindow(tk.Tk):
                 self.livestream_label_var.set("")
             self._set_stream_controls_locked(self._phase != "config")
         if self._phase == "config":
+            print("Could not load livestreams:", message, file = sys.stderr)
             self.status.set("Could not load livestreams.")
             self._sync_start_button()
 

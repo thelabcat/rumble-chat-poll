@@ -61,7 +61,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.12"  # The oldest Python this program supports
-  EXE_PYTHON_VERSION: "3.13"  # Python used to build the executables
+  EXE_PYTHON_VERSION: "3.14"  # Python used to build the executables (includes OpenSSL 3.5 on Windows)
   EXE_NAME: rumble-chat-poll  # How the executable files are named
   EXE_STABLE: rumble-chat-poll-win-x86_64.exe rumble-chat-poll-linux-x86_64  # Names that never change
 

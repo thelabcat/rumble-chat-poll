@@ -6,7 +6,7 @@ Use the Rumble Livestream API to find your current stream, then tally chat votes
 [Download EXE](https://github.com/thelabcat/rumble-chat-poll/releases/latest/download/rumble-chat-poll-win-x86_64.exe) (Windows only). It is one file and needs no installation. Older versions are on the [releases page](https://github.com/thelabcat/rumble-chat-poll/releases).
 
 ### Linux portable executable
-[Download for Linux](https://github.com/thelabcat/rumble-chat-poll/releases/latest/download/rumble-chat-poll-linux-x86_64) (x86_64 only). Like the Windows EXE, it is one file and needs no installation. You may first have to mark it as executable (`chmod +x rumble-chat-poll-linux-x86_64`). It was built on Ubuntu 22.04, so it needs a system with a C library at least as new as that one (Ubuntu 22.04 or newer, Debian 12 or newer, a current Fedora or Arch, and so on). It also needs Tk (`libtk8.6` or the equivalent). If you are on something older, or on ARM, run from source instead.
+[Download for Linux](https://github.com/thelabcat/rumble-chat-poll/releases/latest/download/rumble-chat-poll-linux-x86_64) (x86_64 only). Like the Windows EXE, it is one file and needs no installation. You may first have to mark it as executable (`chmod +x rumble-chat-poll-linux-x86_64`). It was built on Ubuntu 22.04, so it needs a system with a C library at least as new as that one (Ubuntu 22.04 or newer, Debian 12 or newer, a current Fedora or Arch, and so on). It also needs Tk (`libtk8.6` or the equivalent) and OpenSSL 3 (`libssl.so.3`). If you are on something older, or on ARM, run from source instead.
 
 ### From source
 Python >= 3.12 and:
