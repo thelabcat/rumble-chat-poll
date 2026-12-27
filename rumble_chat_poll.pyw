@@ -17,10 +17,11 @@ from tkinter import messagebox, simpledialog, ttk
 
 MINIMUM_OPTIONS = 2 #Should never be less than two poll options, right?
 STATUS_ROW = 0
-OPT_FRAME_ROW = 1
-ADD_BTTN_ROW = 2
-ABORT_BTTN_ROW = 2
-START_BTTN_ROW = 3
+STREAM_ROW = 1
+OPT_FRAME_ROW = 2
+ADD_BTTN_ROW = 3
+ABORT_BTTN_ROW = 3
+START_BTTN_ROW = 4
 UI_POLL_MS = 100
 
 RESULT_TITLES = {
@@ -104,6 +105,147 @@ def select_livestream(api, livestream_id):
         if wanted in (stream.stream_id_b36, str(stream.stream_id_b10)):
             return stream
     return None
+
+
+def configured_livestream_id() -> str:
+    """Return the optional livestreamId from config.toml, stripped."""
+    value = CONFIG.get("livestreamId")
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def livestream_created_on(stream) -> float:
+    """Sort key for newest-first livestream lists."""
+    return float(getattr(stream, "created_on", 0) or 0)
+
+
+class LivestreamChoice:
+    """Plain snapshot of one running livestream for the selector and tests."""
+
+    def __init__(
+        self,
+        stream_id_b36: str,
+        stream_id_b10: int,
+        title: str = "",
+        watching_now: int = 0,
+        created_on: float = 0.0,
+    ):
+        self.stream_id_b36 = str(stream_id_b36)
+        self.stream_id_b10 = int(stream_id_b10)
+        self.title = "" if title is None else str(title)
+        self.watching_now = int(watching_now or 0)
+        self.created_on = float(created_on or 0)
+
+    @classmethod
+    def from_stream(cls, stream) -> LivestreamChoice:
+        """Copy the selector fields off a Cocorum livestream or a test double."""
+        return cls(
+            stream.stream_id_b36,
+            stream.stream_id_b10,
+            getattr(stream, "title", "") or "",
+            getattr(stream, "watching_now", 0) or 0,
+            getattr(stream, "created_on", 0) or 0,
+        )
+
+
+def format_livestream_label(choice: LivestreamChoice) -> str:
+    """Human-readable selector label: title, base-36 id, and viewer count."""
+    title = choice.title.strip()
+    if not title:
+        title = "Untitled"
+    return title + " (" + choice.stream_id_b36 + ", " + str(choice.watching_now) + " watching)"
+
+
+def livestream_matches(choice: LivestreamChoice, livestream_id) -> bool:
+    """True when livestream_id is this choice's base-36 id or base-10 digits."""
+    wanted = str(livestream_id or "").strip()
+    if not wanted:
+        return False
+    return wanted in (choice.stream_id_b36, str(choice.stream_id_b10))
+
+
+def find_livestream_choice(choices: list[LivestreamChoice], livestream_id) -> LivestreamChoice | None:
+    """Return the matching choice, or None."""
+    for choice in choices:
+        if livestream_matches(choice, livestream_id):
+            return choice
+    return None
+
+
+def list_livestream_choices(api) -> list[LivestreamChoice]:
+    """Snapshot running livestreams, newest first."""
+    streams = list(api.livestreams.values())
+    streams.sort(key = livestream_created_on, reverse = True)
+    return [LivestreamChoice.from_stream(stream) for stream in streams]
+
+
+def default_livestream_id(choices: list[LivestreamChoice], configured_id = "", previous_id = "") -> str:
+    """Pick a stream id for the selector.
+
+    Keep the previous selection when it is still live. Otherwise use a matching
+    configured livestreamId. When config is blank, use the only live stream, or
+    the newest one when several are live. Return empty when nothing is live, or
+    when a configured id does not match any running stream.
+    """
+    previous = str(previous_id or "").strip()
+    if previous:
+        match = find_livestream_choice(choices, previous)
+        if match is not None:
+            return match.stream_id_b36
+
+    configured = str(configured_id or "").strip()
+    if configured:
+        match = find_livestream_choice(choices, configured)
+        if match is not None:
+            return match.stream_id_b36
+        return ""
+
+    if not choices:
+        return ""
+    return choices[0].stream_id_b36
+
+
+def livestream_status_text(choices: list[LivestreamChoice], selected_id: str, configured_id: str = "") -> str:
+    """Status line for the current selector contents."""
+    if not choices:
+        return "No livestreams are running."
+    configured = str(configured_id or "").strip()
+    if configured and find_livestream_choice(choices, configured) is None:
+        return "Configured livestream is not running. Select a livestream."
+    if not selected_id:
+        return "Select a livestream."
+    if len(choices) == 1:
+        return "1 livestream running."
+    return str(len(choices)) + " livestreams running."
+
+
+def load_livestream_choices(api_url: str) -> list[LivestreamChoice]:
+    """Fetch running livestreams. Call this off the Tk main thread."""
+    try:
+        api = RumbleAPI(api_url, refresh_rate = 30)
+    except AssertionError as exc:
+        raise RuntimeError("The livestream API request failed (" + str(exc) + ").") from exc
+    return list_livestream_choices(api)
+
+
+class LivestreamFetch(threading.Thread):
+    """Load running livestreams without blocking the Tk main thread."""
+
+    def __init__(self, api_url: str, ui_queue: queue.Queue, generation: int):
+        super().__init__(daemon = True, name = "rumble-livestream-fetch")
+        self.api_url = api_url
+        self.ui_queue = ui_queue
+        self.generation = generation
+
+    def run(self) -> None:
+        try:
+            choices = load_livestream_choices(self.api_url)
+        except Exception as exc:
+            message = str(exc) or exc.__class__.__name__
+            self.ui_queue.put(("livestreams_failed", self.generation, message))
+            return
+        self.ui_queue.put(("livestreams", self.generation, choices))
 
 
 class Ballot:
@@ -404,13 +546,25 @@ class PollWindow(tk.Tk):
         self._deadline: float | None = None
         self._snapshot: dict | None = None
         self.abort_button: tk.Button | None = None
+        self.livestream_choices: list[LivestreamChoice] = []
+        self._livestream_generation = 0
+        self._livestream_loading = False
+        self._livestream_loaded = False
+        self._livestream_error: str | None = None
+        self.stream_frame: tk.Frame | None = None
+        self.stream_box: ttk.Combobox | None = None
+        self.refresh_streams_button: tk.Button | None = None
+        self.livestream_label_var: tk.StringVar | None = None
+        self._pump_job = None
         self.configstate_build(firstrun = True)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(UI_POLL_MS, self._pump)
+        self._pump_job = self.after(UI_POLL_MS, self._pump)
         if load_api:
             self.get_api_url()
             if not self.api_url:
                 self.destroy()
+                return
+            self.refresh_livestreams()
 
     def get_api_url(self, from_file: bool = True) -> None:
         """Get the API URL, requesting it from the user if necessary"""
@@ -434,6 +588,8 @@ class PollWindow(tk.Tk):
         elif input_url: #Set and save the new API URL
             self.api_url = input_url.strip()
             url_path.write_text(self.api_url + "\n", encoding = "utf-8")
+            if self._phase == "config":
+                self.refresh_livestreams()
 
     def reset_config(self) -> None:
         """Reset the configuration file to the default"""
@@ -446,7 +602,7 @@ class PollWindow(tk.Tk):
     def configstate_build(self, firstrun: bool = False) -> None:
         """Build the GUI's initial configuration state view"""
         if firstrun:
-            self.geometry("300x200")
+            self.geometry("440x280")
             #Set up menu bar
             self.menubar = tk.Menu(self)
             self["menu"] = self.menubar
@@ -477,6 +633,21 @@ class PollWindow(tk.Tk):
             self.status_display = tk.Label(self, textvariable = self.status)
             self.status_display.grid(row = STATUS_ROW, column = 0, sticky = tk.NSEW)
 
+            self.stream_frame = tk.Frame(self)
+            self.stream_frame.grid(row = STREAM_ROW, column = 0, sticky = tk.NSEW)
+            tk.Label(self.stream_frame, text = "Livestream").grid(row = 0, column = 0, sticky = tk.W, padx = (0, 6))
+            self.livestream_label_var = tk.StringVar(self)
+            self.stream_box = ttk.Combobox(
+                self.stream_frame,
+                textvariable = self.livestream_label_var,
+                state = "readonly",
+            )
+            self.stream_box.grid(row = 0, column = 1, sticky = tk.NSEW)
+            self.stream_box.bind("<<ComboboxSelected>>", self._on_livestream_selected)
+            self.refresh_streams_button = tk.Button(self.stream_frame, text = "Refresh", command = self.refresh_livestreams)
+            self.refresh_streams_button.grid(row = 0, column = 2, sticky = tk.NSEW, padx = (6, 0))
+            self.stream_frame.columnconfigure(1, weight = 1)
+
         while len(self.option_wgs) < MINIMUM_OPTIONS: #Make sure we have minimum options
             self.add_option(build = False)
 
@@ -502,6 +673,137 @@ class PollWindow(tk.Tk):
         for option_wg in self.option_wgs:
             option_wg.enable_delete = allow
 
+    def _stream_widgets_alive(self) -> bool:
+        try:
+            return self.stream_box is not None and self.stream_box.winfo_exists()
+        except tk.TclError:
+            return False
+
+    def _set_stream_controls_locked(self, locked: bool) -> None:
+        if not self._stream_widgets_alive():
+            return
+        if locked or self._livestream_loading or not self.livestream_choices:
+            self.stream_box["state"] = tk.DISABLED
+        else:
+            self.stream_box["state"] = "readonly"
+        if self.refresh_streams_button is not None:
+            refresh_state = tk.DISABLED if locked or self._livestream_loading else tk.NORMAL
+            self.refresh_streams_button["state"] = refresh_state
+
+    def _sync_start_button(self) -> None:
+        if self._phase != "config":
+            return
+        try:
+            if not self.start_button.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if self._livestream_loading:
+            self.start_button["state"] = tk.DISABLED
+        else:
+            self.start_button["state"] = tk.NORMAL
+
+    def _selected_livestream_id(self) -> str:
+        if self.livestream_label_var is None:
+            return ""
+        label = self.livestream_label_var.get().strip()
+        if not label:
+            return ""
+        for choice in self.livestream_choices:
+            if format_livestream_label(choice) == label:
+                return choice.stream_id_b36
+        return ""
+
+    def _set_selected_livestream(self, stream_id: str) -> None:
+        if self.livestream_label_var is None:
+            return
+        choice = find_livestream_choice(self.livestream_choices, stream_id)
+        if choice is None:
+            self.livestream_label_var.set("")
+            return
+        self.livestream_label_var.set(format_livestream_label(choice))
+
+    def apply_livestream_choices(self, choices: list[LivestreamChoice], configured_id = None, previous_id = "") -> str:
+        """Fill the selector from a snapshot list and return the pre-selected id."""
+        self.livestream_choices = list(choices)
+        self._livestream_loaded = True
+        self._livestream_error = None
+        if configured_id is None:
+            configured_id = configured_livestream_id()
+        selected_id = default_livestream_id(self.livestream_choices, configured_id, previous_id)
+        if self._stream_widgets_alive():
+            labels = [format_livestream_label(choice) for choice in self.livestream_choices]
+            self.stream_box["values"] = labels
+            self._set_selected_livestream(selected_id)
+            self._set_stream_controls_locked(self._phase != "config")
+        if self._phase == "config":
+            self.status.set(livestream_status_text(self.livestream_choices, selected_id, configured_id))
+            self._sync_start_button()
+        return selected_id
+
+    def refresh_livestreams(self) -> None:
+        """Reload running livestreams on a worker thread."""
+        if self._phase != "config" or not self.api_url:
+            return
+        self._livestream_generation += 1
+        self._livestream_loading = True
+        self.status.set("Loading livestreams...")
+        self._set_stream_controls_locked(False)
+        self._sync_start_button()
+        LivestreamFetch(self.api_url, self.ui_queue, self._livestream_generation).start()
+
+    def _on_livestreams(self, generation: int, choices: list[LivestreamChoice]) -> None:
+        if generation != self._livestream_generation:
+            return
+        self._livestream_loading = False
+        previous_id = self._selected_livestream_id()
+        self.apply_livestream_choices(choices, previous_id = previous_id)
+
+    def _on_livestreams_failed(self, generation: int, message: str) -> None:
+        if generation != self._livestream_generation:
+            return
+        self._livestream_loading = False
+        self._livestream_loaded = True
+        self._livestream_error = message
+        self.livestream_choices = []
+        if self._stream_widgets_alive():
+            self.stream_box["values"] = ()
+            if self.livestream_label_var is not None:
+                self.livestream_label_var.set("")
+            self._set_stream_controls_locked(self._phase != "config")
+        if self._phase == "config":
+            self.status.set("Could not load livestreams.")
+            self._sync_start_button()
+
+    def _on_livestream_selected(self, _event = None) -> None:
+        if self._phase != "config":
+            return
+        selected_id = self._selected_livestream_id()
+        self.status.set(livestream_status_text(self.livestream_choices, selected_id, configured_livestream_id()))
+
+    def _livestream_id_for_start(self) -> tuple[bool, str | None]:
+        """Return whether start can proceed, and the livestream id to poll.
+
+        When the selector has not loaded yet, fall back to the optional config id
+        so a blank id still means the newest livestream.
+        """
+        if self._livestream_loading:
+            messagebox.showerror("Livestreams loading", "Wait for the livestream list to finish loading.", parent = self)
+            return False, None
+        selected_id = self._selected_livestream_id()
+        if selected_id:
+            return True, selected_id
+        if not self._livestream_loaded:
+            return True, configured_livestream_id() or None
+        if self._livestream_error:
+            messagebox.showerror("Could not load livestreams", self._livestream_error, parent = self)
+            return False, None
+        if not self.livestream_choices:
+            messagebox.showerror("You are not live", "Could not find any livestreams at the configured API URL.", parent = self)
+            return False, None
+        messagebox.showerror("Select a livestream", "Pick which running livestream to poll.", parent = self)
+        return False, None
+
     def _set_config_locked(self, locked: bool) -> None:
         state = tk.DISABLED if locked else tk.NORMAL
         self.start_button["state"] = state
@@ -510,11 +812,13 @@ class PollWindow(tk.Tk):
             self.menubar.entryconfig(name, state = state)
         for option_wg in self.option_wgs:
             option_wg.option_field["state"] = state
+        self._set_stream_controls_locked(locked)
         if locked:
             for option_wg in self.option_wgs:
                 option_wg.delete_button["state"] = tk.DISABLED
         else:
             self._sync_delete_buttons()
+            self._sync_start_button()
 
     def add_option(self, build: bool = True) -> None:
         """Add an option to our list and possibly rebuild GUI"""
@@ -545,6 +849,9 @@ class PollWindow(tk.Tk):
         if not self.api_url:
             messagebox.showerror("Need API URL", "The program needs your Rumble API URL to access chat messages.", parent = self)
             return
+        can_start, livestream_id = self._livestream_id_for_start()
+        if not can_start:
+            return
 
         self._phase = "connecting"
         self._snapshot = None
@@ -556,7 +863,7 @@ class PollWindow(tk.Tk):
             names,
             duration = self.duration.get(),
             ui_queue = self.ui_queue,
-            livestream_id = CONFIG.get("livestreamId") or None,
+            livestream_id = livestream_id,
         )
         self.poll.start()
 
@@ -573,6 +880,13 @@ class PollWindow(tk.Tk):
         #Let the progress bars expand now
         self.option_frame.columnconfigure(0, weight = 0)
         self.option_frame.columnconfigure(1, weight = 1)
+
+        if self.stream_frame is not None:
+            self.stream_frame.destroy()
+            self.stream_frame = None
+            self.stream_box = None
+            self.refresh_streams_button = None
+            self.rowconfigure(STREAM_ROW, weight = 0)
 
         self.abort_button = tk.Button(self, text = "Abort poll", command = self.abort_poll)
         self.abort_button.grid(row = ABORT_BTTN_ROW, columnspan = 2, sticky = tk.NSEW)
@@ -609,6 +923,7 @@ class PollWindow(tk.Tk):
         self.status.set("")
         if self.winfo_exists() and self._phase_widgets_alive():
             self._set_config_locked(False)
+            self.refresh_livestreams()
         if self._closing:
             return
         messagebox.showerror(title, message, parent = self)
@@ -636,6 +951,12 @@ class PollWindow(tk.Tk):
 
     def _on_close(self) -> None:
         self._closing = True
+        if self._pump_job is not None:
+            try:
+                self.after_cancel(self._pump_job)
+            except tk.TclError:
+                pass
+            self._pump_job = None
         if self.poll is not None:
             self.poll.request_stop("aborted")
         self.destroy()
@@ -658,6 +979,10 @@ class PollWindow(tk.Tk):
                     self._refresh_status()
                 elif kind == "connect_failed":
                     self._on_connect_failed(event[1], event[2])
+                elif kind == "livestreams":
+                    self._on_livestreams(event[1], event[2])
+                elif kind == "livestreams_failed":
+                    self._on_livestreams_failed(event[1], event[2])
                 elif kind == "finished" and self._phase in ("connecting", "running"):
                     if self._phase == "connecting":
                         self._enter_running(time.monotonic())
@@ -674,7 +999,7 @@ class PollWindow(tk.Tk):
                 self._refresh_status()
 
         try:
-            self.after(UI_POLL_MS, self._pump)
+            self._pump_job = self.after(UI_POLL_MS, self._pump)
         except tk.TclError:
             return
 
