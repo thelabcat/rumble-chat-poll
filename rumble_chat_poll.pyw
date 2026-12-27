@@ -148,7 +148,7 @@ class LivestreamChoice:
 def format_livestream_label(choice: LivestreamChoice) -> str:
     """Human-readable selector label: title, base-36 id, and viewer count."""
     title = choice.title.strip() or "Untitled"
-    return f"{title} ({choice.stream_id}, {choice.watching_now} watching)"
+    return f"{title} (ID: '{choice.stream_id}'), {choice.watching_now} watching"
 
 
 def find_livestream_choice(choices: list[LivestreamChoice], livestream_id: str) -> LivestreamChoice | None:
@@ -566,7 +566,6 @@ class PollWindow(tk.Tk):
     def configstate_build(self, firstrun: bool = False) -> None:
         """Build the GUI's initial configuration state view"""
         if firstrun:
-            self.geometry("440x280")
             #Set up menu bar
             self.menubar = tk.Menu(self)
             self["menu"] = self.menubar
