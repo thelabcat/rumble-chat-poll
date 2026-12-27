@@ -1,7 +1,8 @@
 apiURLFile = "api_url.txt"
 
-# Optional. Base 36 stream id, or base 10 digits, to pin one livestream.
-# Leave blank to use the newest livestream returned by the API.
+# Optional default livestream to pre-select in the GUI.
+# Use the base 36 stream id, or the base 10 digits.
+# Leave blank to pick from the running livestreams in the window.
 livestreamId = ""
 
 durationDefault = 60
