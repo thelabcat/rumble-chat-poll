@@ -1,5 +1,21 @@
 #!/usr/bin/env python3
-"""Tests for vote tallying and for unblocking the chat SSE read."""
+"""Tests for vote tallying and for unblocking the chat SSE read.
+
+Copyright 2026 Wilbur Jaywright d.b.a. Marswide BGL.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+S.D.G."""
 
 from __future__ import annotations
 
@@ -72,98 +88,79 @@ class BallotTests(unittest.TestCase):
 
 class LivestreamSelectionTests(unittest.TestCase):
     def test_blank_id_uses_the_newest_stream(self):
-        older = FakeStream("aa", 10, created = 1)
-        newer = FakeStream("bb", 11, created = 5)
+        older = FakeStream("aa", created = 1)
+        newer = FakeStream("bb", created = 5)
         api = FakeAPI([older, newer])
         self.assertIs(poll.select_livestream(api, ""), newer)
         self.assertIs(poll.select_livestream(api, None), newer)
 
-    def test_id_matches_base_36_or_base_10(self):
-        older = FakeStream("aa", 370, created = 1)
-        newer = FakeStream("bb", 11, created = 5)
+    def test_id_matches_base_36(self):
+        older = FakeStream("aa", created = 1)
+        newer = FakeStream("bb", created = 5)
         api = FakeAPI([older, newer])
         self.assertIs(poll.select_livestream(api, "aa"), older)
-        self.assertIs(poll.select_livestream(api, "370"), older)
         self.assertIsNone(poll.select_livestream(api, "nope"))
 
 
 class LivestreamListingTests(unittest.TestCase):
     def test_lists_newest_first_with_selector_fields(self):
-        older = FakeStream("aa", 10, created = 1, title = "Morning", watching_now = 3)
-        newer = FakeStream("bb", 11, created = 5, title = "Evening", watching_now = 12)
+        older = FakeStream("aa", created = 1, title = "Morning", watching_now = 3)
+        newer = FakeStream("bb", created = 5, title = "Evening", watching_now = 12)
         choices = poll.list_livestream_choices(FakeAPI([older, newer]))
-        self.assertEqual([choice.stream_id_b36 for choice in choices], ["bb", "aa"])
+        self.assertEqual([choice.stream_id for choice in choices], ["bb", "aa"])
         self.assertEqual(choices[0].title, "Evening")
         self.assertEqual(choices[0].watching_now, 12)
-        self.assertEqual(choices[0].stream_id_b10, 11)
 
     def test_formats_title_id_and_viewers(self):
-        choice = poll.LivestreamChoice("aa", 10, title = " Town Hall ", watching_now = 4)
+        choice = poll.LivestreamChoice("aa", title = " Town Hall ", watching_now = 4)
         self.assertEqual(poll.format_livestream_label(choice), "Town Hall (aa, 4 watching)")
 
     def test_blank_title_becomes_untitled(self):
-        choice = poll.LivestreamChoice("aa", 10, title = "  ", watching_now = 0)
+        choice = poll.LivestreamChoice("aa", title = "  ", watching_now = 0)
         self.assertEqual(poll.format_livestream_label(choice), "Untitled (aa, 0 watching)")
 
     def test_empty_list_has_no_default(self):
-        self.assertEqual(poll.default_livestream_id([], configured_id = ""), "")
-        self.assertEqual(poll.livestream_status_text([], ""), "No livestreams are running.")
+        self.assertEqual(poll.default_livestream_id([]), "")
+        self.assertEqual(poll.livestream_status_text([]), "No livestreams are running.")
 
-    def test_single_stream_is_selected_without_config(self):
-        choice = poll.LivestreamChoice("aa", 10, title = "Solo", watching_now = 2, created_on = 1)
-        self.assertEqual(poll.default_livestream_id([choice], configured_id = ""), "aa")
-        self.assertEqual(poll.livestream_status_text([choice], "aa"), "1 livestream running.")
+    def test_single_stream_is_selected(self):
+        choice = poll.LivestreamChoice("aa", title = "Solo", watching_now = 2)
+        self.assertEqual(poll.default_livestream_id([choice]), "aa")
+        self.assertEqual(poll.livestream_status_text([choice]), "1 livestream running.")
 
-    def test_multiple_streams_without_config_use_the_newest(self):
-        older = poll.LivestreamChoice("aa", 10, title = "Older", created_on = 1)
-        newer = poll.LivestreamChoice("bb", 11, title = "Newer", created_on = 5)
+    def test_multiple_streams_use_the_newest(self):
+        older = poll.LivestreamChoice("aa", title = "Older")
+        newer = poll.LivestreamChoice("bb", title = "Newer")
         choices = [newer, older]
-        self.assertEqual(poll.default_livestream_id(choices, configured_id = ""), "bb")
-        self.assertEqual(poll.livestream_status_text(choices, "bb"), "2 livestreams running.")
+        self.assertEqual(poll.default_livestream_id(choices), "bb")
+        self.assertEqual(poll.livestream_status_text(choices), "2 livestreams running.")
 
-    def test_configured_id_preselects_matching_base_36_or_base_10(self):
-        older = poll.LivestreamChoice("aa", 370, title = "Older", created_on = 1)
-        newer = poll.LivestreamChoice("bb", 11, title = "Newer", created_on = 5)
+    def test_previous_selection_is_kept_when_still_live(self):
+        older = poll.LivestreamChoice("aa", title = "Older")
+        newer = poll.LivestreamChoice("bb", title = "Newer")
         choices = [newer, older]
-        self.assertEqual(poll.default_livestream_id(choices, configured_id = "aa"), "aa")
-        self.assertEqual(poll.default_livestream_id(choices, configured_id = "370"), "aa")
+        self.assertEqual(poll.default_livestream_id(choices, previous_id = "aa"), "aa")
+        self.assertEqual(poll.default_livestream_id(choices, previous_id = "zz"), "bb")
 
-    def test_configured_id_that_is_not_live_requires_a_pick(self):
-        newer = poll.LivestreamChoice("bb", 11, title = "Newer", created_on = 5)
-        older = poll.LivestreamChoice("aa", 10, title = "Older", created_on = 1)
-        choices = [newer, older]
-        self.assertEqual(poll.default_livestream_id(choices, configured_id = "zz"), "")
-        self.assertEqual(
-            poll.livestream_status_text(choices, "", "zz"),
-            "Configured livestream is not running. Select a livestream.",
-        )
-
-    def test_previous_selection_wins_over_config_when_still_live(self):
-        older = poll.LivestreamChoice("aa", 10, title = "Older", created_on = 1)
-        newer = poll.LivestreamChoice("bb", 11, title = "Newer", created_on = 5)
-        choices = [newer, older]
-        self.assertEqual(poll.default_livestream_id(choices, configured_id = "bb", previous_id = "aa"), "aa")
-
-    def test_find_choice_matches_either_id_form(self):
-        choice = poll.LivestreamChoice("aa", 370, title = "Older")
+    def test_find_choice_matches_stream_id(self):
+        choice = poll.LivestreamChoice("aa", title = "Older")
         self.assertIs(poll.find_livestream_choice([choice], "aa"), choice)
-        self.assertIs(poll.find_livestream_choice([choice], "370"), choice)
         self.assertIsNone(poll.find_livestream_choice([choice], "nope"))
 
     def test_load_livestream_choices_snapshots_the_api(self):
-        older = FakeStream("aa", 10, created = 1, title = "Older", watching_now = 2)
-        newer = FakeStream("bb", 11, created = 5, title = "Newer", watching_now = 9)
+        older = FakeStream("aa", created = 1, title = "Older", watching_now = 2)
+        newer = FakeStream("bb", created = 5, title = "Newer", watching_now = 9)
         original = poll.RumbleAPI
         poll.RumbleAPI = FakeRumbleAPI([older, newer])
         try:
             choices = poll.load_livestream_choices("https://example.invalid/api")
         finally:
             poll.RumbleAPI = original
-        self.assertEqual([choice.stream_id_b36 for choice in choices], ["bb", "aa"])
+        self.assertEqual([choice.stream_id for choice in choices], ["bb", "aa"])
         self.assertEqual(poll.format_livestream_label(choices[0]), "Newer (bb, 9 watching)")
 
     def test_fetch_thread_posts_choices(self):
-        older = FakeStream("aa", 10, created = 1, title = "Older", watching_now = 2)
+        older = FakeStream("aa", created = 1, title = "Older", watching_now = 2)
         original = poll.RumbleAPI
         poll.RumbleAPI = FakeRumbleAPI([older])
         box = queue.Queue()
@@ -177,7 +174,7 @@ class LivestreamListingTests(unittest.TestCase):
         kind, generation, choices = box.get_nowait()
         self.assertEqual(kind, "livestreams")
         self.assertEqual(generation, 7)
-        self.assertEqual(choices[0].stream_id_b36, "aa")
+        self.assertEqual(choices[0].stream_id, "aa")
 
 
 class OptionValidationTests(unittest.TestCase):
@@ -276,9 +273,9 @@ class WindowTests(unittest.TestCase):
         try:
             self.assertIsNotNone(window.stream_box)
             self.assertEqual(str(window.refresh_streams_button["text"]), "Refresh")
-            older = poll.LivestreamChoice("aa", 10, title = "Older", watching_now = 1, created_on = 1)
-            newer = poll.LivestreamChoice("bb", 11, title = "Newer", watching_now = 8, created_on = 5)
-            selected = window.apply_livestream_choices([newer, older], configured_id = "")
+            older = poll.LivestreamChoice("aa", title = "Older", watching_now = 1)
+            newer = poll.LivestreamChoice("bb", title = "Newer", watching_now = 8)
+            selected = window.apply_livestream_choices([newer, older])
             self.assertEqual(selected, "bb")
             self.assertEqual(window._selected_livestream_id(), "bb")
             self.assertEqual(tuple(window.stream_box["values"]), (
@@ -287,11 +284,11 @@ class WindowTests(unittest.TestCase):
             ))
             self.assertEqual(window.status.get(), "2 livestreams running.")
 
-            selected = window.apply_livestream_choices([older], configured_id = "")
+            selected = window.apply_livestream_choices([older])
             self.assertEqual(selected, "aa")
             self.assertEqual(window.status.get(), "1 livestream running.")
 
-            selected = window.apply_livestream_choices([], configured_id = "")
+            selected = window.apply_livestream_choices([])
             self.assertEqual(selected, "")
             self.assertEqual(window._selected_livestream_id(), "")
             self.assertEqual(window.status.get(), "No livestreams are running.")
@@ -299,19 +296,7 @@ class WindowTests(unittest.TestCase):
         finally:
             window._on_close()
 
-    def test_configured_id_preselects_in_the_gui(self):
-        window = poll.PollWindow(load_api = False)
-        window.withdraw()
-        try:
-            older = poll.LivestreamChoice("aa", 370, title = "Older", watching_now = 1, created_on = 1)
-            newer = poll.LivestreamChoice("bb", 11, title = "Newer", watching_now = 8, created_on = 5)
-            selected = window.apply_livestream_choices([newer, older], configured_id = "370")
-            self.assertEqual(selected, "aa")
-            self.assertEqual(window.livestream_label_var.get(), "Older (aa, 1 watching)")
-        finally:
-            window._on_close()
-
-    def test_start_poll_uses_the_selected_stream_without_config_id(self):
+    def test_start_poll_uses_the_selected_stream(self):
         window = poll.PollWindow(load_api = False)
         window.withdraw()
         original_poll = poll.Poll
@@ -319,9 +304,9 @@ class WindowTests(unittest.TestCase):
             window.api_url = "https://example.invalid/api"
             window.option_wgs[0].option_name.set("Red")
             window.option_wgs[1].option_name.set("Blue")
-            older = poll.LivestreamChoice("aa", 10, title = "Older", watching_now = 1, created_on = 1)
-            newer = poll.LivestreamChoice("bb", 11, title = "Newer", watching_now = 8, created_on = 5)
-            window.apply_livestream_choices([newer, older], configured_id = "")
+            older = poll.LivestreamChoice("aa", title = "Older", watching_now = 1)
+            newer = poll.LivestreamChoice("bb", title = "Newer", watching_now = 8)
+            window.apply_livestream_choices([newer, older])
             window._set_selected_livestream("aa")
             poll.Poll = RecordingPoll
             started_polls.clear()
@@ -382,10 +367,8 @@ started_polls = []
 
 
 class FakeStream:
-    def __init__(self, stream_id: str, stream_id_b10: int, created: float, title: str = "", watching_now: int = 0):
+    def __init__(self, stream_id: str, created: float, title: str = "", watching_now: int = 0):
         self.stream_id = stream_id
-        self.stream_id_b36 = stream_id
-        self.stream_id_b10 = stream_id_b10
         self.created_on = created
         self.title = title
         self.watching_now = watching_now

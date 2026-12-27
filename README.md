@@ -24,7 +24,7 @@ To run from source, install the listed dependency, then run `rumble_chat_poll.py
 
 1. On first launch the program reads your Rumble Livestream API URL from `api_url.txt` in that same directory. If the file is missing, it asks for the URL and saves it. You can get the URL [here](https://rumble.com/account/livestream-api).
 2. Select the poll duration from the Duration menu.
-3. Pick a running livestream from the Livestream dropdown. Each entry shows the stream title, base-36 id, and current viewer count. Click Refresh to reload the list. If only one stream is live, it is selected automatically. If several are live and `livestreamId` is blank, the newest stream is selected and you can choose another. Set `livestreamId` in `config.toml` only when you want that id pre-selected; leave it blank to pick in the GUI.
+3. Pick a running livestream from the Livestream dropdown. Each entry shows the stream title, base-36 id, and current viewer count. Click Refresh to reload the list. If only one stream is live, it is selected automatically. If several are live, the newest stream is selected and you can choose another.
 4. Enter poll options. Delete is unavailable while only two options remain.
 5. Click "Start poll". The window switches to option labels and percentage bars as votes arrive. A failed connection leaves you on the setup form so you can try again.
 6. Click "Abort poll" to stop early. The tally shown at that moment is the result.
@@ -35,5 +35,10 @@ Votes are the option text after trimming whitespace, or a plain integer from 1 t
 
 ## Bundling yourself
 The Windows EXE and the Linux executable are built by the `Release` GitHub workflow (`.github/workflows/release.yml`) whenever a release is published. To build one yourself, on the system it is for, from the repository root: install the dependencies and PyInstaller (`pip install -r requirements.txt pyinstaller`), then run `python .github/scripts/build_exe.py rumble-chat-poll-win-x86_64` (or `rumble-chat-poll-linux-x86_64`). The result appears in `dist-exe`. `python .github/scripts/smoke_test_exe.py dist-exe/rumble-chat-poll-win-x86_64.exe` checks that it starts (on Linux, run it under `xvfb-run` if you have no display). A Linux build only runs on systems with a C library at least as new as the one it was built on, so for other people to use it, build it on an old system, like the release workflow does with Ubuntu 22.04.
+
+## License
+Copyright 2026 Wilbur Jaywright d.b.a. Marswide BGL.
+
+Licensed under the [Apache License, Version 2.0](LICENSE) (`http://www.apache.org/licenses/LICENSE-2.0`).
 
 S.D.G.
