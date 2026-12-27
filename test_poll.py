@@ -181,6 +181,7 @@ class WindowTests(unittest.TestCase):
 class FakeStream:
     def __init__(self, stream_id: str, stream_id_b10: int, created: float):
         self.stream_id = stream_id
+        self.stream_id_b36 = stream_id
         self.stream_id_b10 = stream_id_b10
         self.created_on = created
 

@@ -66,6 +66,7 @@ CONFIG = load_config()
 
 
 def join_names(names: tuple[str, ...]) -> str:
+    """Join option names as an English list with an Oxford comma."""
     if len(names) == 1:
         return names[0]
     if len(names) == 2:
@@ -100,7 +101,7 @@ def select_livestream(api, livestream_id):
         return api.latest_livestream
     wanted = str(livestream_id).strip()
     for stream in api.livestreams.values():
-        if stream.stream_id == wanted or str(stream.stream_id_b10) == wanted:
+        if wanted in (stream.stream_id_b36, str(stream.stream_id_b10)):
             return stream
     return None
 
@@ -171,7 +172,12 @@ class Poll(threading.Thread):
         self.ui_queue = ui_queue
         self.livestream_id = livestream_id
         self._stop = threading.Event()
+        # Guards _stop and _stop_reason so the first thread to end the poll
+        # (the timer, Abort, window close, or chat close) records the winning reason atomically.
         self._state_lock = threading.Lock()
+        # Guards self.chat so _close_chat() can swap it to None under the lock and call
+        # chat.close() outside the lock. That way close() runs at most once, and closing
+        # chat does not block threads that only need to check or change the stop state.
         self._chat_lock = threading.Lock()
         self._stop_reason: str | None = None
         self._listening = False
@@ -293,6 +299,15 @@ class Poll(threading.Thread):
             self._consider(message)
 
     def _consider(self, message) -> None:
+        """Count one chat message as a vote when it qualifies.
+
+        Skips deleted messages, raid notifications, and gift-purchase notifications,
+        and skips messages whose timestamp is outside the poll window [start_wall, end_wall).
+        A remaining message is passed to self.ballot.cast(), which records at most one
+        vote per account and ignores text that is not a vote. When a vote is recorded,
+        a snapshot of the tally is posted to self.ui_queue so the main thread can update
+        the Tk widgets.
+        """
         try:
             if message.deleted or message.raid_notification or message.gift_purchase_notification:
                 return
@@ -316,6 +331,11 @@ class OptionWidgetGroup(object):
         self.row = 0
         self.option_name = tk.StringVar(self.master.option_frame, option_name) #Default option name
         self.__enable_delete = enable_delete
+        self.option_field = None
+        self.delete_button = None
+        self.option_label_value = None
+        self.option_label = None
+        self.option_amount_pb = None
         self.configstate_build()
 
     def place_on_row(self, row: int = 0) -> None:
