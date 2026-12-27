@@ -154,7 +154,7 @@ def format_livestream_label(choice: LivestreamChoice) -> str:
     title = choice.title.strip()
     if not title:
         title = "Untitled"
-    return title + " (" + choice.stream_id_b36 + ", " + str(choice.watching_now) + " watching)"
+    return f"{title} ({choice.stream_id_b36}, {choice.watching_now} watching)"
 
 
 def livestream_matches(choice: LivestreamChoice, livestream_id) -> bool:
@@ -217,7 +217,7 @@ def livestream_status_text(choices: list[LivestreamChoice], selected_id: str, co
         return "Select a livestream."
     if len(choices) == 1:
         return "1 livestream running."
-    return str(len(choices)) + " livestreams running."
+    return f"{len(choices)} livestreams running."
 
 
 def load_livestream_choices(api_url: str) -> list[LivestreamChoice]:
@@ -225,7 +225,7 @@ def load_livestream_choices(api_url: str) -> list[LivestreamChoice]:
     try:
         api = RumbleAPI(api_url, refresh_rate = 30)
     except AssertionError as exc:
-        raise RuntimeError("The livestream API request failed (" + str(exc) + ").") from exc
+        raise RuntimeError(f"The livestream API request failed ({exc}).") from exc
     return list_livestream_choices(api)
 
 
